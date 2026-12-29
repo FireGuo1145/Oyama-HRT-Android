@@ -85,4 +85,37 @@ class SyncEngineTest {
         assertTrue(outcome.updatedData.pendingConflicts.isEmpty())
         assertEquals(6.25, outcome.updatedData.transfem.events.first().doseMG, 1e-6)
     }
+
+    @Test
+    fun decodesLegacyV100LocalStateJsonCleanly() {
+        val v100Json = """
+            {
+              "mode": "transfem",
+              "transfem": {
+                "events": [
+                  {
+                    "id": "ev1",
+                    "route": "injection",
+                    "timeH": 490000.0,
+                    "doseMG": 4.0,
+                    "ester": "EV"
+                  }
+                ],
+                "labResults": [],
+                "doseTemplates": [],
+                "plan": [],
+                "supplies": []
+              },
+              "transmasc": {},
+              "weightKg": 58.0,
+              "liquidGlass": false,
+              "lang": "ZH"
+            }
+        """.trimIndent()
+        val decoded = BackupCodec.json.decodeFromString(HrtAppData.serializer(), v100Json)
+        assertEquals(1, decoded.transfem.events.size)
+        assertEquals(58.0, decoded.weightKg, 1e-6)
+        assertEquals(false, decoded.liquidGlass)
+        assertEquals(0, decoded.backupTargets.size)
+    }
 }

@@ -61,25 +61,29 @@ object AutoBackupScheduler {
             .build()
 
     fun applySchedule(context: Context, settings: AutoBackupSettings, hasEnabledTargets: Boolean) {
-        val wm = WorkManager.getInstance(context)
-        if (!settings.enabled || !hasEnabledTargets) {
-            wm.cancelUniqueWork(PERIODIC_WORK_NAME)
-            return
+        runCatching {
+            val wm = WorkManager.getInstance(context)
+            if (!settings.enabled || !hasEnabledTargets) {
+                wm.cancelUniqueWork(PERIODIC_WORK_NAME)
+                return
+            }
+            val interval = settings.intervalMinutes.coerceAtLeast(15).toLong()
+            val req = PeriodicWorkRequestBuilder<AutoBackupWorker>(interval, TimeUnit.MINUTES)
+                .setConstraints(constraintsFor(settings))
+                .build()
+            wm.enqueueUniquePeriodicWork(PERIODIC_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
         }
-        val interval = settings.intervalMinutes.coerceAtLeast(15).toLong()
-        val req = PeriodicWorkRequestBuilder<AutoBackupWorker>(interval, TimeUnit.MINUTES)
-            .setConstraints(constraintsFor(settings))
-            .build()
-        wm.enqueueUniquePeriodicWork(PERIODIC_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, req)
     }
 
     fun scheduleDebouncedSync(context: Context, settings: AutoBackupSettings, hasEnabledTargets: Boolean) {
         if (!settings.enabled || !settings.syncOnChange || !hasEnabledTargets) return
-        val wm = WorkManager.getInstance(context)
-        val req = OneTimeWorkRequestBuilder<AutoBackupWorker>()
-            .setInitialDelay(15, TimeUnit.SECONDS)
-            .setConstraints(constraintsFor(settings))
-            .build()
-        wm.enqueueUniqueWork(DEBOUNCED_WORK_NAME, ExistingWorkPolicy.REPLACE, req)
+        runCatching {
+            val wm = WorkManager.getInstance(context)
+            val req = OneTimeWorkRequestBuilder<AutoBackupWorker>()
+                .setInitialDelay(15, TimeUnit.SECONDS)
+                .setConstraints(constraintsFor(settings))
+                .build()
+            wm.enqueueUniqueWork(DEBOUNCED_WORK_NAME, ExistingWorkPolicy.REPLACE, req)
+        }
     }
 }

@@ -15,6 +15,21 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
+# Room & WorkManager (AGP 9 R8 full mode strips <init>() when room-runtime's
+# consumer rule only keeps the class name without declaring <init>();)
+-keep class androidx.room.RoomDatabase {
+    <init>();
+}
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+-keep class androidx.work.impl.WorkDatabase { *; }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class uk.mahiro.hrt.sync.AutoBackupWorker { *; }
+
 # OkHttp
 -dontwarn okhttp3.**
 -dontwarn okio.**
@@ -32,10 +47,3 @@
 # Apache Commons Net (FTP / FTPS)
 -keep class org.apache.commons.net.** { *; }
 -dontwarn org.apache.commons.net.**
-
-# WorkManager Worker
--keep class uk.mahiro.hrt.sync.AutoBackupWorker { *; }
-
-# Mochi Compose shaders & reflection safety
--keep class ui.feice.mochi.** { *; }
--dontwarn ui.feice.mochi.**

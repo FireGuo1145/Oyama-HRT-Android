@@ -55,11 +55,9 @@ class HrtStore(private val context: Context) {
 
     init {
         recomputeSimulation()
-        AutoBackupScheduler.applySchedule(
-            context,
-            data.autoBackup,
-            data.backupTargets.any { it.enabled },
-        )
+        if (data.autoBackup.enabled && data.backupTargets.any { it.enabled }) {
+            AutoBackupScheduler.applySchedule(context, data.autoBackup, hasEnabledTargets = true)
+        }
     }
 
     private fun loadInitial(): HrtAppData {

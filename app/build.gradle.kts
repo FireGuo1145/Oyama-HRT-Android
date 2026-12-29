@@ -18,13 +18,13 @@ val resolvedVersionName = System.getenv("APP_VERSION_NAME")
     ?.trim()
     ?.removePrefix("v")
     ?.takeIf { it.isNotBlank() }
-    ?: "1.1.0"
+    ?: "1.1.1"
 
 val resolvedVersionCode = System.getenv("APP_VERSION_CODE")
     ?.trim()
     ?.toIntOrNull()
     ?.takeIf { it > 0 }
-    ?: 2
+    ?: 3
 
 android {
     namespace = "uk.mahiro.hrt"
@@ -102,6 +102,10 @@ kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
+}
+
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
 }
 
 dependencies {
