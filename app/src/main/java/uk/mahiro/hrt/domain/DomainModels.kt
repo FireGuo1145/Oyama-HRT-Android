@@ -1,5 +1,6 @@
 package uk.mahiro.hrt.domain
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -125,6 +126,7 @@ enum class CalibrationHistoryMode(val wire: String) {
     }
 }
 
+@Immutable
 @Serializable
 data class DoseEvent(
     val id: String,
@@ -137,6 +139,7 @@ data class DoseEvent(
     val updatedAt: Long? = null,
 )
 
+@Immutable
 @Serializable
 data class DoseTemplate(
     val id: String,
@@ -149,6 +152,7 @@ data class DoseTemplate(
     val createdAt: Long = System.currentTimeMillis(),
 )
 
+@Immutable
 @Serializable
 data class LabResult(
     val id: String,
@@ -159,6 +163,7 @@ data class LabResult(
     val updatedAt: Long? = null,
 )
 
+@Immutable
 @Serializable
 data class PlanItem(
     val id: String,
@@ -171,6 +176,7 @@ data class PlanItem(
     val timesPerDay: Int = 1,
 )
 
+@Immutable
 @Serializable
 data class SupplyItem(
     val id: String,
@@ -184,6 +190,7 @@ data class SupplyItem(
     val updatedAt: Long? = null,
 )
 
+@Immutable
 @Serializable
 data class TargetRange(
     val enabled: Boolean = true,
@@ -191,12 +198,14 @@ data class TargetRange(
     val max: Double,
 )
 
+@Immutable
 @Serializable
 data class TargetRanges(
     val transfem: TargetRange = TargetRange(enabled = true, min = 100.0, max = 200.0),
     val transmasc: TargetRange = TargetRange(enabled = true, min = 300.0, max = 1000.0),
 )
 
+@Immutable
 @Serializable
 data class PKCustomParams(
     val e2_kClear: Double = 0.41,
@@ -238,6 +247,7 @@ data class PKParams(
     val fSlow: Double,
 )
 
+@Immutable
 data class SimulationResult(
     val timeH: DoubleArray,
     val concPGmL_E2: DoubleArray,
@@ -248,6 +258,7 @@ data class SimulationResult(
     val aucE2: Double,
 )
 
+@Immutable
 data class CalibrationPoint(
     val lab: LabResult,
     val timeH: Double,
@@ -256,6 +267,7 @@ data class CalibrationPoint(
     val ratio: Double,
 )
 
+@Immutable
 data class CalibrationResult(
     val method: CalibrationMethod,
     val scale: Double,

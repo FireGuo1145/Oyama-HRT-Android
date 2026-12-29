@@ -27,16 +27,20 @@ import ui.feice.mochi.navigation.MochiNavHost
 import ui.feice.mochi.navigation.MochiTabScaffold
 import ui.feice.mochi.navigation.rememberMochiNavigator
 import ui.feice.mochi.navigation.rememberMochiTabScaffoldState
-import ui.feice.mochi.theme.MochiGlassDefaults
+import ui.feice.mochi.theme.MochiGlass
+import ui.feice.mochi.theme.MochiGlassStyle
 import ui.feice.mochi.theme.MochiLookColors
 import ui.feice.mochi.theme.MochiLooks
 import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.theme.MochiTopBarStyle
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
+import uk.mahiro.hrt.data.AppGlassMode
 import uk.mahiro.hrt.data.AppLang
 import uk.mahiro.hrt.data.AppMochiLook
 import uk.mahiro.hrt.data.AppThemeMode
 import uk.mahiro.hrt.data.HrtStore
 import uk.mahiro.hrt.domain.DoseEvent
+import uk.mahiro.hrt.ui.BackupSyncScreen
 import uk.mahiro.hrt.ui.CalibrationSettingsScreen
 import uk.mahiro.hrt.ui.DoseEditorScreen
 import uk.mahiro.hrt.ui.HistoryScreen
@@ -60,6 +64,7 @@ private object Routes {
     const val CALIBRATION = "calibration"
     const val PK_PARAMS = "pk_params"
     const val IMPORT_EXPORT = "import_export"
+    const val BACKUP_SYNC = "backup_sync"
     const val PICTURE = "picture"
     const val YEAR_REVIEW = "year_review"
 }
@@ -67,13 +72,27 @@ private object Routes {
 // Warm terracotta accent matching Oyama's HRT Tracker
 private val OyamaSeedColor = Color(0xFFB55638)
 
+// Optimized liquid glass presets: adaptive=false avoids expensive per-frame window
+// luminance readbacks while preserving real-time AGSL refraction & edge highlights.
+private val FastLiquidGlass = MochiGlass(style = MochiGlassStyle.Regular, adaptive = false)
+private val FastFrostedGlass = MochiGlass(style = MochiGlassStyle.Frosted, adaptive = false)
+
 class MainActivity : ComponentActivity() {
+    private lateinit var store: HrtStore
+
     override fun onCreate(savedInstanceState: Bundle?) {
         mochiEnableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val store = HrtStore(applicationContext)
+        store = HrtStore(applicationContext)
         setContent {
             OyamaHrtApp(store)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::store.isInitialized) {
+            store.reloadFromDisk()
         }
     }
 }
@@ -87,7 +106,9 @@ fun OyamaHrtApp(store: HrtStore) {
         AppThemeMode.DARK -> true
     }
 
-    val look = remember(data.mochiLook, data.liquidGlass) {
+    val effectiveGlassMode = if (!data.liquidGlass) AppGlassMode.OFF else data.glassMode
+
+    val look = remember(data.mochiLook, effectiveGlassMode) {
         val base = when (data.mochiLook) {
             AppMochiLook.MOCHI -> MochiLooks.Mochi
             AppMochiLook.IOS -> MochiLooks.Ios
@@ -95,7 +116,18 @@ fun OyamaHrtApp(store: HrtStore) {
         }
         base.customize {
             colors = MochiLookColors.seed(OyamaSeedColor, tonalSurfaces = true)
-            glass = if (data.liquidGlass) MochiGlassDefaults.Regular else null
+            glass = when (effectiveGlassMode) {
+                AppGlassMode.LIQUID -> FastLiquidGlass
+                AppGlassMode.FROSTED -> FastFrostedGlass
+                AppGlassMode.OFF -> null
+            }
+            // TranslucentFade avoids stacking a second full-width 22dp RenderEffect blur
+            // pass on top of the liquid glass bar & toolbar controls during scroll.
+            topBar = if (effectiveGlassMode != AppGlassMode.OFF) {
+                MochiTopBarStyle.TranslucentFade
+            } else {
+                MochiTopBarStyle.SolidFade
+            }
         }
     }
 
@@ -106,8 +138,8 @@ fun OyamaHrtApp(store: HrtStore) {
         val scope = rememberCoroutineScope()
         var editingDose by remember { mutableStateOf<DoseEvent?>(null) }
 
-        fun showToast(msg: String) {
-            scope.launch { toast.show(msg) }
+        val showToast: (String) -> Unit = remember(scope, toast) {
+            { msg -> scope.launch { toast.show(msg) } }
         }
 
         val isZh = data.lang == AppLang.ZH
@@ -138,6 +170,9 @@ fun OyamaHrtApp(store: HrtStore) {
                     Routes.ROOT -> MochiTabScaffold(
                         items = tabs,
                         state = tabState,
+                        // Keeping tab bar stable while scrolling prevents per-pixel glass capsule
+                        // relayout/re-capture jitter and keeps scrolling smoothly locked at 60/120fps.
+                        collapseOnScroll = false,
                     ) { index ->
                         when (index) {
                             0 -> OverviewScreen(
@@ -152,7 +187,7 @@ fun OyamaHrtApp(store: HrtStore) {
                                 onOpenPicture = { nav.push(Routes.PICTURE) },
                                 onOpenYearReview = { nav.push(Routes.YEAR_REVIEW) },
                                 onSwitchToLabs = { tabState.select(2) },
-                                onShowToast = ::showToast,
+                                onShowToast = showToast,
                             )
                             1 -> HistoryScreen(
                                 store = store,
@@ -164,12 +199,12 @@ fun OyamaHrtApp(store: HrtStore) {
                                     editingDose = ev
                                     nav.push(Routes.DOSE_EDITOR)
                                 },
-                                onShowToast = ::showToast,
+                                onShowToast = showToast,
                             )
                             2 -> LabsScreen(
                                 store = store,
                                 onOpenCalibration = { nav.push(Routes.CALIBRATION) },
-                                onShowToast = ::showToast,
+                                onShowToast = showToast,
                             )
                             else -> SettingsScreen(
                                 store = store,
@@ -179,9 +214,10 @@ fun OyamaHrtApp(store: HrtStore) {
                                 onOpenCalibration = { nav.push(Routes.CALIBRATION) },
                                 onOpenPkParams = { nav.push(Routes.PK_PARAMS) },
                                 onOpenImportExport = { nav.push(Routes.IMPORT_EXPORT) },
+                                onOpenBackupSync = { nav.push(Routes.BACKUP_SYNC) },
                                 onOpenYearReview = { nav.push(Routes.YEAR_REVIEW) },
                                 onOpenPicture = { nav.push(Routes.PICTURE) },
-                                onShowToast = ::showToast,
+                                onShowToast = showToast,
                             )
                         }
                     }
@@ -190,17 +226,17 @@ fun OyamaHrtApp(store: HrtStore) {
                         store = store,
                         editingEvent = editingDose,
                         onBack = { nav.pop() },
-                        onShowToast = ::showToast,
+                        onShowToast = showToast,
                     )
 
                     Routes.PLAN -> PlanScreen(
                         store = store,
-                        onShowToast = ::showToast,
+                        onShowToast = showToast,
                     )
 
                     Routes.SUPPLIES -> SuppliesScreen(
                         store = store,
-                        onShowToast = ::showToast,
+                        onShowToast = showToast,
                     )
 
                     Routes.WHAT_IF -> WhatIfScreen(store = store)
@@ -209,17 +245,22 @@ fun OyamaHrtApp(store: HrtStore) {
 
                     Routes.PK_PARAMS -> PkParamsScreen(
                         store = store,
-                        onShowToast = ::showToast,
+                        onShowToast = showToast,
                     )
 
                     Routes.IMPORT_EXPORT -> ImportExportScreen(
                         store = store,
-                        onShowToast = ::showToast,
+                        onShowToast = showToast,
+                    )
+
+                    Routes.BACKUP_SYNC -> BackupSyncScreen(
+                        store = store,
+                        onShowToast = showToast,
                     )
 
                     Routes.PICTURE -> PictureScreen(
                         store = store,
-                        onShowToast = ::showToast,
+                        onShowToast = showToast,
                     )
 
                     Routes.YEAR_REVIEW -> YearReviewScreen(store = store)

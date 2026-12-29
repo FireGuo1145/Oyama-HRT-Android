@@ -37,6 +37,7 @@ import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiLazyCompactTitleScaffold
 import ui.feice.mochi.theme.MochiTheme
+import uk.mahiro.hrt.data.AppGlassMode
 import uk.mahiro.hrt.data.AppLang
 import uk.mahiro.hrt.data.AppMochiLook
 import uk.mahiro.hrt.data.AppThemeMode
@@ -53,6 +54,7 @@ fun SettingsScreen(
     onOpenCalibration: () -> Unit,
     onOpenPkParams: () -> Unit,
     onOpenImportExport: () -> Unit,
+    onOpenBackupSync: () -> Unit,
     onOpenYearReview: () -> Unit,
     onOpenPicture: () -> Unit,
     onShowToast: (String) -> Unit,
@@ -73,7 +75,6 @@ fun SettingsScreen(
     var targetMinInput by remember { mutableStateOf(Formatters.trimZero(targetRange.min)) }
     var targetMaxInput by remember { mutableStateOf(Formatters.trimZero(targetRange.max)) }
 
-    var showGlassWarning by remember { mutableStateOf(false) }
     var showDisclaimer by remember { mutableStateOf(false) }
 
     MochiLazyCompactTitleScaffold(
@@ -218,6 +219,20 @@ fun SettingsScreen(
                 modifier = Modifier.padding(top = 16.dp),
             ) {
                 MochiListRow(
+                    title = if (isZh) "自动备份与多端同步" else "Auto Backup & Sync",
+                    subtitle = if (isZh) {
+                        val c = data.pendingConflicts.size
+                        if (c > 0) "有 $c 项同步冲突待解决 · WebDAV / SFTP / FTP" else "WebDAV / SFTP / FTP 多目标双向同步"
+                    } else {
+                        val c = data.pendingConflicts.size
+                        if (c > 0) "$c conflicts pending · WebDAV / SFTP / FTP" else "Multi-target WebDAV / SFTP / FTP sync"
+                    },
+                    value = if (data.pendingConflicts.isNotEmpty()) "${data.pendingConflicts.size}!" else "${data.backupTargets.size}",
+                    leading = { MochiLucideIcon("cloud-upload") },
+                    chevron = true,
+                    onClick = onOpenBackupSync,
+                )
+                MochiListRow(
                     title = if (isZh) "导入 / 导出数据" else "Import & Export Data",
                     subtitle = if (isZh) "支持 Oyama HRT 完整 JSON 备份与 CSV 导出" else "JSON backup (compatible with web) & CSV export",
                     leading = { MochiLucideIcon("arrow-down-up") },
@@ -268,14 +283,14 @@ fun SettingsScreen(
                     },
                 )
                 MochiListRow(
-                    title = if (isZh) "液态玻璃材质" else "Liquid glass",
-                    subtitle = if (isZh) "为底栏与浮层开启实时折射模糊" else "Refractive backdrop glass on bars & sheets",
+                    title = if (isZh) "玻璃材质" else "Glass material",
+                    subtitle = if (isZh) "默认开启流畅优化版液态玻璃" else "Optimized liquid glass enabled by default",
                     trailing = {
-                        MochiSwitch(
-                            checked = data.liquidGlass,
-                            onCheckedChange = { enable ->
-                                if (enable) showGlassWarning = true else store.setLiquidGlass(false)
-                            },
+                        MochiSegmentedControl(
+                            selectedIndex = data.glassMode.ordinal,
+                            onSelect = { store.setGlassMode(AppGlassMode.entries[it]) },
+                            items = if (isZh) persistentListOf("液态", "毛玻璃", "关闭") else persistentListOf("Liquid", "Frosted", "Off"),
+                            behavior = MochiSegmentedDefaults.behavior(height = 30.dp, segmentPadding = 8.dp),
                         )
                     },
                 )
@@ -418,20 +433,6 @@ fun SettingsScreen(
             }
         }
     }
-
-    // Liquid glass warning dialog (required by Mochi guidelines)
-    MochiDialog(
-        visible = showGlassWarning,
-        onDismissRequest = { showGlassWarning = false },
-        title = if (isZh) "启用液态玻璃？" else "Enable liquid glass?",
-        message = if (isZh) "开启后每帧会执行实时折射与模糊渲染，在部分设备上可能增加 GPU 负载与耗电量。" else "Real-time backdrop refraction and blur may increase GPU and battery usage.",
-        actions = persistentListOf(
-            MochiDialogAction(if (isZh) "取消" else "Cancel", MochiDialogActionRole.Cancel),
-            MochiDialogAction(if (isZh) "启用" else "Enable", MochiDialogActionRole.Primary) {
-                store.setLiquidGlass(true)
-            },
-        ),
-    )
 
     // Medical disclaimer & credits dialog
     MochiDialog(

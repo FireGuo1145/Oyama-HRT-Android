@@ -79,7 +79,7 @@ fun OverviewScreen(
         else -> null
     }
 
-    val nowH = System.currentTimeMillis() / 3600_000.0
+    val nowH = remember(sim, active.events) { System.currentTimeMillis() / 3600_000.0 }
     val hasPrimaryHormone = if (isT) {
         active.events.any { PkConstants.isTestosteroneEster(it.ester) }
     } else {

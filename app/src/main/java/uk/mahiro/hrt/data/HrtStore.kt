@@ -19,6 +19,11 @@ import uk.mahiro.hrt.domain.PlanItem
 import uk.mahiro.hrt.domain.SimulationResult
 import uk.mahiro.hrt.domain.SupplyItem
 import uk.mahiro.hrt.domain.TargetRange
+import uk.mahiro.hrt.sync.AutoBackupScheduler
+import uk.mahiro.hrt.sync.AutoBackupSettings
+import uk.mahiro.hrt.sync.BackupTarget
+import uk.mahiro.hrt.sync.SyncConflict
+import uk.mahiro.hrt.sync.SyncEngine
 import java.io.File
 import java.util.UUID
 import kotlin.math.max
@@ -42,11 +47,19 @@ class HrtStore(private val context: Context) {
     )
         private set
 
+    var isSyncing by mutableStateOf(false)
+        private set
+
     /** planItemId -> recently logged eventId (for one-tap Undo on Overview). */
     val undoablePlanLogs = mutableStateMapOf<String, String>()
 
     init {
         recomputeSimulation()
+        AutoBackupScheduler.applySchedule(
+            context,
+            data.autoBackup,
+            data.backupTargets.any { it.enabled },
+        )
     }
 
     private fun loadInitial(): HrtAppData {
@@ -57,7 +70,19 @@ class HrtStore(private val context: Context) {
         }.getOrDefault(HrtAppData())
     }
 
-    private fun persistAndRecompute(newData: HrtAppData, recompute: Boolean = true) {
+    fun reloadFromDisk() {
+        val reloaded = loadInitial()
+        if (reloaded != data) {
+            data = reloaded
+            recomputeSimulation()
+        }
+    }
+
+    private fun persistAndRecompute(
+        newData: HrtAppData,
+        recompute: Boolean = true,
+        triggerAutoBackup: Boolean = false,
+    ) {
         data = newData
         runCatching {
             val tmp = File(context.filesDir, "oyama_hrt_local_v1.json.tmp")
@@ -65,6 +90,13 @@ class HrtStore(private val context: Context) {
             tmp.renameTo(storageFile)
         }
         if (recompute) recomputeSimulation()
+        if (triggerAutoBackup) {
+            AutoBackupScheduler.scheduleDebouncedSync(
+                context,
+                newData.autoBackup,
+                newData.backupTargets.any { it.enabled },
+            )
+        }
     }
 
     fun recomputeSimulation() {
@@ -122,9 +154,10 @@ class HrtStore(private val context: Context) {
             mode.copy(
                 events = list.sortedByDescending { it.timeH },
                 supplies = supplies,
+                deletedIds = mode.deletedIds - stamped.id,
             )
         }
-        persistAndRecompute(updated)
+        persistAndRecompute(updated, triggerAutoBackup = true)
     }
 
     fun addBatchDoses(events: List<DoseEvent>, deductSupply: Boolean = true) {
@@ -139,17 +172,23 @@ class HrtStore(private val context: Context) {
             mode.copy(
                 events = (mode.events + stamped).sortedByDescending { it.timeH },
                 supplies = supplies,
+                deletedIds = mode.deletedIds - stamped.map { it.id }.toSet(),
             )
         }
-        persistAndRecompute(updated)
+        persistAndRecompute(updated, triggerAutoBackup = true)
     }
 
     fun deleteDose(id: String) {
         undoablePlanLogs.entries.removeAll { it.value == id }
+        val now = System.currentTimeMillis()
         persistAndRecompute(
             data.withActiveModeData { mode ->
-                mode.copy(events = mode.events.filterNot { it.id == id })
+                mode.copy(
+                    events = mode.events.filterNot { it.id == id },
+                    deletedIds = mode.deletedIds + (id to now),
+                )
             },
+            triggerAutoBackup = true,
         )
     }
 
@@ -197,18 +236,24 @@ class HrtStore(private val context: Context) {
         persistAndRecompute(
             data.withActiveModeData { mode ->
                 val list = mode.doseTemplates.filterNot { it.id == template.id } + template
-                mode.copy(doseTemplates = list)
+                mode.copy(doseTemplates = list, deletedIds = mode.deletedIds - template.id)
             },
             recompute = false,
+            triggerAutoBackup = true,
         )
     }
 
     fun deleteTemplate(id: String) {
+        val now = System.currentTimeMillis()
         persistAndRecompute(
             data.withActiveModeData { mode ->
-                mode.copy(doseTemplates = mode.doseTemplates.filterNot { it.id == id })
+                mode.copy(
+                    doseTemplates = mode.doseTemplates.filterNot { it.id == id },
+                    deletedIds = mode.deletedIds + (id to now),
+                )
             },
             recompute = false,
+            triggerAutoBackup = true,
         )
     }
 
@@ -219,22 +264,36 @@ class HrtStore(private val context: Context) {
         persistAndRecompute(
             data.withActiveModeData { mode ->
                 val list = mode.labResults.filterNot { it.id == stamped.id } + stamped
-                mode.copy(labResults = list.sortedByDescending { it.timeH })
+                mode.copy(
+                    labResults = list.sortedByDescending { it.timeH },
+                    deletedIds = mode.deletedIds - stamped.id,
+                )
             },
+            triggerAutoBackup = true,
         )
     }
 
     fun deleteLab(id: String) {
+        val now = System.currentTimeMillis()
         persistAndRecompute(
             data.withActiveModeData { mode ->
-                mode.copy(labResults = mode.labResults.filterNot { it.id == id })
+                mode.copy(
+                    labResults = mode.labResults.filterNot { it.id == id },
+                    deletedIds = mode.deletedIds + (id to now),
+                )
             },
+            triggerAutoBackup = true,
         )
     }
 
     fun clearAllLabs() {
+        val now = System.currentTimeMillis()
         persistAndRecompute(
-            data.withActiveModeData { mode -> mode.copy(labResults = emptyList()) },
+            data.withActiveModeData { mode ->
+                val tombstones = mode.labResults.associate { it.id to now }
+                mode.copy(labResults = emptyList(), deletedIds = mode.deletedIds + tombstones)
+            },
+            triggerAutoBackup = true,
         )
     }
 
@@ -244,17 +303,25 @@ class HrtStore(private val context: Context) {
         persistAndRecompute(
             data.withActiveModeData { mode ->
                 val list = mode.plan.filterNot { it.id == item.id } + item
-                mode.copy(plan = list)
+                mode.copy(plan = list, deletedIds = mode.deletedIds - item.id)
             },
             recompute = data.showPrediction,
+            triggerAutoBackup = true,
         )
     }
 
     fun deletePlanItem(id: String) {
         undoablePlanLogs.remove(id)
+        val now = System.currentTimeMillis()
         persistAndRecompute(
-            data.withActiveModeData { mode -> mode.copy(plan = mode.plan.filterNot { it.id == id }) },
+            data.withActiveModeData { mode ->
+                mode.copy(
+                    plan = mode.plan.filterNot { it.id == id },
+                    deletedIds = mode.deletedIds + (id to now),
+                )
+            },
             recompute = data.showPrediction,
+            triggerAutoBackup = true,
         )
     }
 
@@ -264,16 +331,24 @@ class HrtStore(private val context: Context) {
         persistAndRecompute(
             data.withActiveModeData { mode ->
                 val list = mode.supplies.filterNot { it.id == item.id } + item.copy(updatedAt = System.currentTimeMillis())
-                mode.copy(supplies = list)
+                mode.copy(supplies = list, deletedIds = mode.deletedIds - item.id)
             },
             recompute = false,
+            triggerAutoBackup = true,
         )
     }
 
     fun deleteSupply(id: String) {
+        val now = System.currentTimeMillis()
         persistAndRecompute(
-            data.withActiveModeData { mode -> mode.copy(supplies = mode.supplies.filterNot { it.id == id }) },
+            data.withActiveModeData { mode ->
+                mode.copy(
+                    supplies = mode.supplies.filterNot { it.id == id },
+                    deletedIds = mode.deletedIds + (id to now),
+                )
+            },
             recompute = false,
+            triggerAutoBackup = true,
         )
     }
 
@@ -284,10 +359,14 @@ class HrtStore(private val context: Context) {
         persistAndRecompute(data.copy(mode = mode))
     }
 
-    fun setWeight(kg: Double) = persistAndRecompute(data.copy(weightKg = kg.coerceIn(20.0, 400.0)))
-    fun setBirthYear(year: Int?) = persistAndRecompute(data.copy(birthYear = year))
-    fun setPkParams(params: PKCustomParams) = persistAndRecompute(data.copy(pkParams = params))
-    fun resetPkParams() = persistAndRecompute(data.copy(pkParams = PKCustomParams()))
+    fun setWeight(kg: Double) = persistAndRecompute(
+        data.copy(weightKg = kg.coerceIn(20.0, 400.0), weightUpdatedAt = System.currentTimeMillis()),
+        triggerAutoBackup = true,
+    )
+
+    fun setBirthYear(year: Int?) = persistAndRecompute(data.copy(birthYear = year), triggerAutoBackup = true)
+    fun setPkParams(params: PKCustomParams) = persistAndRecompute(data.copy(pkParams = params), triggerAutoBackup = true)
+    fun resetPkParams() = persistAndRecompute(data.copy(pkParams = PKCustomParams()), triggerAutoBackup = true)
     fun setCalibrationMethod(method: CalibrationMethod) = persistAndRecompute(data.copy(calibrationMethod = method))
     fun setCalibrationHistoryMode(mode: CalibrationHistoryMode) = persistAndRecompute(data.copy(calibrationHistoryMode = mode))
     fun setBicaModelEnabled(enabled: Boolean) = persistAndRecompute(data.copy(bicaModelEnabled = enabled))
@@ -307,8 +386,80 @@ class HrtStore(private val context: Context) {
     fun setSupplyLeadDays(days: Int) = persistAndRecompute(data.copy(supplyLeadDays = days.coerceIn(1, 60)), recompute = false)
     fun setThemeMode(mode: AppThemeMode) = persistAndRecompute(data.copy(themeMode = mode), recompute = false)
     fun setMochiLook(look: AppMochiLook) = persistAndRecompute(data.copy(mochiLook = look), recompute = false)
-    fun setLiquidGlass(enabled: Boolean) = persistAndRecompute(data.copy(liquidGlass = enabled), recompute = false)
+    fun setGlassMode(mode: AppGlassMode) = persistAndRecompute(
+        data.copy(glassMode = mode, liquidGlass = mode != AppGlassMode.OFF),
+        recompute = false,
+    )
     fun setLang(lang: AppLang) = persistAndRecompute(data.copy(lang = lang), recompute = false)
+
+    // ---- Multi-Target Auto Backup, Bidirectional Sync & Conflicts ----
+
+    fun updateAutoBackup(settings: AutoBackupSettings) {
+        val next = data.copy(autoBackup = settings)
+        persistAndRecompute(next, recompute = false)
+        AutoBackupScheduler.applySchedule(context, settings, next.backupTargets.any { it.enabled })
+    }
+
+    fun upsertBackupTarget(target: BackupTarget) {
+        val list = data.backupTargets.filterNot { it.id == target.id } + target
+        val next = data.copy(backupTargets = list)
+        persistAndRecompute(next, recompute = false)
+        AutoBackupScheduler.applySchedule(context, next.autoBackup, list.any { it.enabled })
+    }
+
+    fun deleteBackupTarget(id: String) {
+        val list = data.backupTargets.filterNot { it.id == id }
+        val next = data.copy(
+            backupTargets = list,
+            pendingConflicts = data.pendingConflicts.filterNot { it.targetId == id },
+        )
+        persistAndRecompute(next, recompute = false)
+        AutoBackupScheduler.applySchedule(context, next.autoBackup, list.any { it.enabled })
+    }
+
+    suspend fun syncSingleTarget(targetId: String): SyncEngine.SyncOutcome? {
+        val target = data.backupTargets.firstOrNull { it.id == targetId } ?: return null
+        isSyncing = true
+        return try {
+            val outcome = SyncEngine.syncTarget(data, target)
+            persistAndRecompute(outcome.updatedData, recompute = true, triggerAutoBackup = false)
+            outcome
+        } finally {
+            isSyncing = false
+        }
+    }
+
+    suspend fun syncAllEnabledTargets(): List<Pair<String, SyncEngine.SyncOutcome>> {
+        val targets = data.backupTargets.filter { it.enabled }
+        if (targets.isEmpty()) return emptyList()
+        isSyncing = true
+        val results = mutableListOf<Pair<String, SyncEngine.SyncOutcome>>()
+        return try {
+            var current = data
+            for (t in targets) {
+                val outcome = SyncEngine.syncTarget(current, t)
+                current = outcome.updatedData
+                results.add(t.name to outcome)
+            }
+            persistAndRecompute(current, recompute = true, triggerAutoBackup = false)
+            results
+        } finally {
+            isSyncing = false
+        }
+    }
+
+    fun resolveConflict(conflict: SyncConflict, useRemote: Boolean) {
+        val resolved = SyncEngine.resolveConflict(data, conflict, useRemote)
+        persistAndRecompute(resolved, recompute = true, triggerAutoBackup = false)
+    }
+
+    fun resolveAllConflicts(useRemote: Boolean) {
+        var cur = data
+        for (c in data.pendingConflicts) {
+            cur = SyncEngine.resolveConflict(cur, c, useRemote)
+        }
+        persistAndRecompute(cur, recompute = true, triggerAutoBackup = false)
+    }
 
     // ---- Import / Export / Reset ----
 
@@ -318,7 +469,7 @@ class HrtStore(private val context: Context) {
     fun importBackup(preview: BackupCodec.ImportPreview, replaceAll: Boolean) {
         undoablePlanLogs.clear()
         val next = BackupCodec.applyImport(data, preview, replaceAll)
-        persistAndRecompute(next)
+        persistAndRecompute(next, triggerAutoBackup = true)
     }
 
     fun clearAllLocalData() {
@@ -328,6 +479,7 @@ class HrtStore(private val context: Context) {
                 transfem = ModeData(),
                 transmasc = ModeData(),
                 pkParams = PKCustomParams(),
+                pendingConflicts = emptyList(),
             ),
         )
     }

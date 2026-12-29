@@ -62,6 +62,7 @@ object BackupCodec {
         val doseTemplates: List<DoseTemplate>,
         val supplies: List<SupplyItem>,
         val plan: List<PlanItem>,
+        val deletedIds: Map<String, Long> = emptyMap(),
     )
 
     @Serializable
@@ -72,6 +73,7 @@ object BackupCodec {
         val mode: String,
         val modes: Map<String, ExportModeBundle>,
         val weight: Double,
+        val weightUpdatedAt: Long = 0L,
         val pkParams: PKCustomParams,
         val birthYear: Int? = null,
         val calibration: ExportCalibration,
@@ -86,6 +88,7 @@ object BackupCodec {
         val transfem: ModeData = ModeData(),
         val transmasc: ModeData = ModeData(),
         val weightKg: Double? = null,
+        val weightUpdatedAt: Long? = null,
         val birthYear: Int? = null,
         val pkParams: PKCustomParams? = null,
         val calibrationMethod: CalibrationMethod? = null,
@@ -116,6 +119,7 @@ object BackupCodec {
                     doseTemplates = data.transfem.doseTemplates,
                     supplies = data.transfem.supplies,
                     plan = data.transfem.plan,
+                    deletedIds = data.transfem.deletedIds,
                 ),
                 "transmasc" to ExportModeBundle(
                     events = data.transmasc.events,
@@ -123,9 +127,11 @@ object BackupCodec {
                     doseTemplates = data.transmasc.doseTemplates,
                     supplies = data.transmasc.supplies,
                     plan = data.transmasc.plan,
+                    deletedIds = data.transmasc.deletedIds,
                 ),
             ),
             weight = data.weightKg,
+            weightUpdatedAt = data.weightUpdatedAt,
             pkParams = data.pkParams,
             birthYear = data.birthYear,
             calibration = ExportCalibration(
@@ -202,6 +208,7 @@ object BackupCodec {
             val tm = parseModeObj(modesObj["transmasc"] as? JsonObject)
             val weight = (element["weight"] as? JsonPrimitive)?.doubleOrNull
                 ?.takeIf { it in PkConstants.BODY_WEIGHT_KG_MIN..PkConstants.BODY_WEIGHT_KG_MAX }
+            val weightUpdatedAt = (element["weightUpdatedAt"] as? JsonPrimitive)?.longOrNull
             val birthYear = (element["birthYear"] as? JsonPrimitive)?.intOrNull
                 ?.takeIf { it >= PkConstants.BIRTH_YEAR_MIN }
             val pkParams = (element["pkParams"] as? JsonObject)?.let {
@@ -223,6 +230,7 @@ object BackupCodec {
                 transfem = tf,
                 transmasc = tm,
                 weightKg = weight,
+                weightUpdatedAt = weightUpdatedAt,
                 birthYear = birthYear,
                 pkParams = pkParams,
                 calibrationMethod = calMethod,
@@ -303,12 +311,16 @@ object BackupCodec {
 
     private fun parseModeObj(obj: JsonObject?): ModeData {
         if (obj == null) return ModeData()
+        val deletedIds = (obj["deletedIds"] as? JsonObject)?.mapNotNull { (k, v) ->
+            (v as? JsonPrimitive)?.longOrNull?.let { k to it }
+        }?.toMap() ?: emptyMap()
         return ModeData(
             events = (obj["events"] as? JsonArray)?.let { parseEventsArray(it) } ?: emptyList(),
             labResults = (obj["labResults"] as? JsonArray)?.let { parseLabsArray(it) } ?: emptyList(),
             doseTemplates = (obj["doseTemplates"] as? JsonArray)?.let { parseTemplatesArray(it) } ?: emptyList(),
             plan = (obj["plan"] as? JsonArray)?.let { parsePlanArray(it) } ?: emptyList(),
             supplies = (obj["supplies"] as? JsonArray)?.let { parseSuppliesArray(it) } ?: emptyList(),
+            deletedIds = deletedIds,
         )
     }
 
